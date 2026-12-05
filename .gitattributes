@@ -1,0 +1,6 @@
+* text=auto
+# The element table is fingerprinted, so keep line endings stable.
+ui/index.html text eol=lf
+*.png binary
+*.ico binary
+*.bat text eol=crlf
