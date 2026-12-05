@@ -1,0 +1,35 @@
+# --- build output ---
+/src-tauri/target/
+/src-tauri/gen/
+/dist/
+
+# --- Elementa runtime data: never commit ---
+Elementa-Data/
+**/Elementa-Data/
+# legacy name used by early test builds
+Vitsy-Data/
+**/Vitsy-Data/
+
+# --- backups, exports, personal data: never commit ---
+/backup/
+/backups/
+*.bak
+*.elementa
+*.vitsy
+*progress*.json
+
+# --- secrets: never commit ---
+.env
+.env.*
+*.pem
+*.key
+*.pfx
+*.p12
+
+# --- logs, editor and OS files ---
+*.log
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
