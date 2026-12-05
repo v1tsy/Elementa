@@ -1,0 +1,4 @@
+# Link the Microsoft C runtime statically, so the portable exe does not
+# depend on the "Visual C++ Redistributable" being installed on the user's PC.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]

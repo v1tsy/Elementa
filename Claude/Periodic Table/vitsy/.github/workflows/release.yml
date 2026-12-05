@@ -1,0 +1,107 @@
+# Builds the portable Windows x64 app on a GitHub-hosted runner and attaches it to a
+# DRAFT release. Nothing is published automatically: you review the draft and press
+# "Publish release" yourself.
+#
+#   Release:  push a tag such as v0.1.0  -> build + draft release
+#   Dry run:  Actions tab -> "Release (portable Windows x64)" -> Run workflow
+#             -> build only; the ZIP is kept as a downloadable workflow artifact
+name: Release (portable Windows x64)
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build portable ZIP
+    runs-on: windows-latest
+    timeout-minutes: 90
+    permissions:
+      contents: write   # only used to create the draft release
+
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v6
+
+      - name: Check that the tag matches the app version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          CARGO_VERSION=$(grep -m1 -E '^version[[:space:]]*=' src-tauri/Cargo.toml | sed -E 's/^version[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/')
+          CONF_VERSION=$(grep -m1 -E '"version"[[:space:]]*:' src-tauri/tauri.conf.json | sed -E 's/.*"version"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/')
+          echo "Tag: $GITHUB_REF_NAME | Cargo.toml: $CARGO_VERSION | tauri.conf.json: $CONF_VERSION"
+          if [ "$GITHUB_REF_NAME" != "v$CARGO_VERSION" ] || [ "$CARGO_VERSION" != "$CONF_VERSION" ]; then
+            echo "::error::The tag must be v$CARGO_VERSION, and Cargo.toml and tauri.conf.json must have the same version."
+            exit 1
+          fi
+
+      - name: Show the Rust toolchain
+        shell: bash
+        run: |
+          rustc --version
+          cargo --version
+
+      - name: Restore cached build tools
+        id: tools
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/bin/cargo-tauri.exe
+            ~/.cargo/bin/cargo-deny.exe
+            ~/.cargo/bin/cargo-about.exe
+          key: cargo-tools-${{ runner.os }}-v1
+
+      - name: Install build tools (Tauri CLI, cargo-deny, cargo-about)
+        if: steps.tools.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          cargo install tauri-cli --version "^2" --locked
+          cargo install cargo-deny cargo-about --locked
+
+      # Same command as Build-Portable-RELEASE.bat (minus its final "pause").
+      - name: Build the portable release
+        shell: cmd
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\make-portable.ps1
+
+      - name: Keep the build output (14 days)
+        uses: actions/upload-artifact@v7
+        with:
+          name: portable-windows-x64
+          path: |
+            dist/*.zip
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Create a DRAFT release and attach the files
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          $zips = @(Get-ChildItem -Path dist -Filter '*.zip')
+          if ($zips.Count -ne 1) { throw "Expected exactly one ZIP in dist, found $($zips.Count)" }
+          $sums = Join-Path 'dist' 'SHA256SUMS.txt'
+          $fence = '```'
+          $notes = @(
+            'Portable Windows x64 build of Periodic Table (Elementa). No installer.',
+            '',
+            '**Use:** extract the whole ZIP and run `Elementa.exe`. Needs Windows 10/11 64-bit with the Microsoft WebView2 Runtime (details in the README.txt inside the ZIP).',
+            '',
+            '**Not code-signed yet:** Windows SmartScreen may warn - choose *More info*, then *Run anyway*.',
+            '',
+            '**SHA-256 checksums** (also attached as `SHA256SUMS.txt`):',
+            $fence,
+            (Get-Content $sums -Raw).Trim(),
+            $fence
+          ) -join "`n"
+          Set-Content -Path release-notes.md -Value $notes -Encoding utf8
+          gh release create $env:TAG $zips[0].FullName $sums --draft --verify-tag --title "Periodic Table $env:TAG" --notes-file release-notes.md
+          if ($LASTEXITCODE -ne 0) { throw 'gh release create failed' }
